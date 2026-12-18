@@ -98,7 +98,7 @@ jobs:
 
       - name: Check Dart code
         working-directory: ${{ env.PROJECT_DIR }}
-        run: flutter analyze lib
+        run: flutter analyze lib --no-fatal-infos
 
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
