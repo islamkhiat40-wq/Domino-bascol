@@ -68,7 +68,14 @@ jobs:
           if [ -f google-services.json ] && [ ! -f android/app/google-services.json ]; then
             cp google-services.json android/app/google-services.json
           fi
-
+      - name: Inspect Dart compile errors
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          echo '--- lines 145-180 ---'
+          nl -ba lib/online/online_room_screen.dart | sed -n '145,180p'
+          echo '--- lines 320-350 ---'
+          nl -ba lib/online/online_room_screen.dart | sed -n '320,350p'
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: flutter build apk --release
