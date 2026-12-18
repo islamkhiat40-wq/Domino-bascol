@@ -1,3 +1,4 @@
+
 name: Build Domino Bascol APK
 
 on:
@@ -13,6 +14,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -68,14 +70,36 @@ jobs:
           if [ -f google-services.json ] && [ ! -f android/app/google-services.json ]; then
             cp google-services.json android/app/google-services.json
           fi
-      - name: Inspect Dart compile errors
+
+      - name: Fix Dart compile errors
         working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
         run: |
-          echo '--- lines 145-180 ---'
-          nl -ba lib/online/online_room_screen.dart | sed -n '145,180p'
-          echo '--- lines 320-350 ---'
-          nl -ba lib/online/online_room_screen.dart | sed -n '320,350p'
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("lib/online/online_room_screen.dart")
+          s = p.read_text()
+
+          old = "    )))),"
+          if s.count(old) != 1:
+              raise SystemExit("Unexpected closing parentheses; stopping safely.")
+          s = s.replace(old, "    ))),", 1)
+
+          old_wrap = "Wrap(mainAxisSize: MainAxisSize.min, children: ["
+          if s.count(old_wrap) != 1:
+              raise SystemExit("Unexpected Wrap expression; stopping safely.")
+          s = s.replace(old_wrap, "Row(mainAxisSize: MainAxisSize.min, children: [", 1)
+
+          p.write_text(s)
+          print("Both targeted Dart fixes applied.")
+
+          PY
+
+      - name: Check Dart code
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter analyze
+
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: flutter build apk --release
@@ -86,4 +110,3 @@ jobs:
           name: domino-bascol-release-apk
           path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
-          
