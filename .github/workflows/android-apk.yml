@@ -1,3 +1,4 @@
+
 name: Build Domino Bascol APK
 
 on:
@@ -123,8 +124,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          diagnostic_zip="$RUNNER_TEMP/domino-bascol-source-diagnostic.zip"
           cd "${{ env.PROJECT_DIR }}"
-          zip -qr "$GITHUB_WORKSPACE/domino-bascol-source-diagnostic.zip" . -x "build/*" ".dart_tool/*"
+          rm -f "$diagnostic_zip"
+          zip -qr "$diagnostic_zip" . -x "build/*" ".dart_tool/*" "domino-bascol-source-diagnostic.zip"
+          test -s "$diagnostic_zip"
+          cp "$diagnostic_zip" "$GITHUB_WORKSPACE/domino-bascol-source-diagnostic.zip"
 
       - name: Upload source diagnostic
         uses: actions/upload-artifact@v4
