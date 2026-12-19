@@ -83,70 +83,71 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          settings = Path("android/settings.gradle.kts")
-          app = Path("android/app/build.gradle.kts")
+          settings_kts = Path("android/settings.gradle.kts")
+          app_kts = Path("android/app/build.gradle.kts")
           settings_groovy = Path("android/settings.gradle")
           app_groovy = Path("android/app/build.gradle")
 
-          plugin = 'id("com.google.gms.google-services")'
-          groovy_plugin = "id 'com.google.gms.google-services'"
-
-          if settings.exists() and app.exists():
+          if settings_kts.is_file() and app_kts.is_file():
+              settings = settings_kts
+              app = app_kts
+              declaration = '    id("com.google.gms.google-services") version "4.4.2" apply false'
+              app_plugin = '    id("com.google.gms.google-services")'
               s = settings.read_text()
-              marker = 'id("org.jetbrains.kotlin.android")'
-              kotlin_line = 'id("org.jetbrains.kotlin.android") version "2.1.0" apply false'
-              google_line = 'id("com.google.gms.google-services") version "4.4.2" apply false'
-
-              if marker not in s:
-                  raise SystemExit("Kotlin plugin not found in settings.gradle.kts")
-
-              if 'id("org.jetbrains.kotlin.android") version' not in s:
-                  s = s.replace(marker, kotlin_line, 1)
-
-              if 'id("com.google.gms.google-services")' not in s:
-                  s = s.replace(kotlin_line, kotlin_line + '\n    ' + google_line, 1)
-
+              lines = [
+                  line for line in s.splitlines()
+                  if "com.google.gms.google-services" not in line
+              ]
+              s = "\n".join(lines) + "\n"
+              if "plugins {" not in s:
+                  raise SystemExit("Gradle plugins block missing in settings.gradle.kts")
+              s = s.replace("plugins {", "plugins {\n" + declaration, 1)
               settings.write_text(s)
 
               a = app.read_text()
-              if plugin not in a:
-                  flutter_marker = 'id("dev.flutter.flutter-gradle-plugin")'
-                  if flutter_marker not in a:
-                      raise SystemExit("Flutter plugin not found in app build.gradle.kts")
-                  a = a.replace(flutter_marker, flutter_marker + '\n    ' + plugin, 1)
+              if "com.google.gms.google-services" not in a:
+                  marker = 'id("dev.flutter.flutter-gradle-plugin")'
+                  if marker in a:
+                      a = a.replace(marker, marker + "\n" + app_plugin, 1)
+                  elif "plugins {" in a:
+                      a = a.replace("plugins {", "plugins {\n" + app_plugin, 1)
+                  else:
+                      raise SystemExit("App Gradle plugins block missing")
                   app.write_text(a)
 
-          elif settings_groovy.exists() and app_groovy.exists():
-              s = settings_groovy.read_text()
-              marker = "id 'org.jetbrains.kotlin.android'"
-              kotlin_line = "id 'org.jetbrains.kotlin.android' version '2.1.0' apply false"
-              google_line = "id 'com.google.gms.google-services' version '4.4.2' apply false"
+          elif settings_groovy.is_file() and app_groovy.is_file():
+              settings = settings_groovy
+              app = app_groovy
+              declaration = "    id 'com.google.gms.google-services' version '4.4.2' apply false"
+              app_plugin = "    id 'com.google.gms.google-services'"
+              s = settings.read_text()
+              lines = [
+                  line for line in s.splitlines()
+                  if "com.google.gms.google-services" not in line
+              ]
+              s = "\n".join(lines) + "\n"
+              if "plugins {" not in s:
+                  raise SystemExit("Gradle plugins block missing in settings.gradle")
+              s = s.replace("plugins {", "plugins {\n" + declaration, 1)
+              settings.write_text(s)
 
-              if marker not in s:
-                  raise SystemExit("Kotlin plugin not found in settings.gradle")
-
-              if "id 'org.jetbrains.kotlin.android' version" not in s:
-                  s = s.replace(marker, kotlin_line, 1)
-
-              if "id 'com.google.gms.google-services'" not in s:
-                  s = s.replace(kotlin_line, kotlin_line + "\n        " + google_line, 1)
-
-              settings_groovy.write_text(s)
-
-              a = app_groovy.read_text()
-              if groovy_plugin not in a:
-                  flutter_marker = "id 'dev.flutter.flutter-gradle-plugin'"
-                  if flutter_marker not in a:
-                      raise SystemExit("Flutter plugin not found in app build.gradle")
-                  a = a.replace(flutter_marker, flutter_marker + "\n    " + groovy_plugin, 1)
-                  app_groovy.write_text(a)
+              a = app.read_text()
+              if "com.google.gms.google-services" not in a:
+                  marker = "id 'dev.flutter.flutter-gradle-plugin'"
+                  if marker in a:
+                      a = a.replace(marker, marker + "\n" + app_plugin, 1)
+                  elif "plugins {" in a:
+                      a = a.replace("plugins {", "plugins {\n" + app_plugin, 1)
+                  else:
+                      raise SystemExit("App Gradle plugins block missing")
+                  app.write_text(a)
           else:
-              raise SystemExit("Android Gradle files not found.")
+              raise SystemExit("Matching Android Gradle files not found")
 
           if not Path("android/app/google-services.json").is_file():
-              raise SystemExit("Firebase google-services.json is missing.")
+              raise SystemExit("Firebase google-services.json is missing")
 
-          print("Kotlin and Firebase Gradle plugins configured.")
+          print("Firebase plugin version 4.4.2 configured successfully")
           PY
 
       - name: Ensure Android MainActivity exists
