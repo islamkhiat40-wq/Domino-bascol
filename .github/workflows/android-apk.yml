@@ -1,4 +1,3 @@
-
 name: Build Domino Bascol APK
 
 on:
@@ -85,7 +84,6 @@ jobs:
           public class MainActivity extends FlutterActivity {
           }
           JAVA
-          echo "Created Android launcher activity: com.dominobascol.app.MainActivity"
 
       - name: Fix Dart compile errors
         working-directory: ${{ env.PROJECT_DIR }}
@@ -104,7 +102,6 @@ jobs:
               raise SystemExit("Unexpected Wrap expression; stopping safely.")
           s = s.replace(old_wrap, "Row(mainAxisSize: MainAxisSize.min, children: [", 1)
           p.write_text(s)
-          print("Both targeted Dart fixes applied.")
           PY
 
       - name: Check Dart code
@@ -120,4 +117,18 @@ jobs:
         with:
           name: domino-bascol-release-apk
           path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+      - name: Package source for diagnosis
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${{ env.PROJECT_DIR }}"
+          zip -qr "$GITHUB_WORKSPACE/domino-bascol-source-diagnostic.zip" . -x "build/*" ".dart_tool/*"
+
+      - name: Upload source diagnostic
+        uses: actions/upload-artifact@v4
+        with:
+          name: domino-bascol-source-diagnostic
+          path: domino-bascol-source-diagnostic.zip
           if-no-files-found: error
