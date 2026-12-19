@@ -71,29 +71,40 @@ jobs:
             cp google-services.json android/app/google-services.json
           fi
 
+      - name: Ensure Android MainActivity exists
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/java/com/dominobascol/app
+          cat > android/app/src/main/java/com/dominobascol/app/MainActivity.java <<'JAVA'
+          package com.dominobascol.app;
+
+          import io.flutter.embedding.android.FlutterActivity;
+
+          public class MainActivity extends FlutterActivity {
+          }
+          JAVA
+          echo "Created Android launcher activity: com.dominobascol.app.MainActivity"
+
       - name: Fix Dart compile errors
         working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
         run: |
           python3 - <<'PY'
           from pathlib import Path
-
           p = Path("lib/online/online_room_screen.dart")
           s = p.read_text()
-
           old = "    )))),"
           if s.count(old) != 1:
               raise SystemExit("Unexpected closing parentheses; stopping safely.")
           s = s.replace(old, "    ))),", 1)
-
           old_wrap = "Wrap(mainAxisSize: MainAxisSize.min, children: ["
           if s.count(old_wrap) != 1:
               raise SystemExit("Unexpected Wrap expression; stopping safely.")
           s = s.replace(old_wrap, "Row(mainAxisSize: MainAxisSize.min, children: [", 1)
-
           p.write_text(s)
           print("Both targeted Dart fixes applied.")
-
           PY
 
       - name: Check Dart code
