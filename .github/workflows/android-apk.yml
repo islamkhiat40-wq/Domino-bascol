@@ -1,5 +1,5 @@
 
-name: Build Domino Bascol APK
+name: Build Domino Bascol APK (Supabase)
 
 on:
   workflow_dispatch:
@@ -9,347 +9,151 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: domino-bascol-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  build-android:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Flutter
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Extract Flutter project
+      - name: Extract Supabase Flutter project
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP="$(find . -maxdepth 1 -type f \
-            -name 'Domino_Bascol_build_ready_2026-12-18_v2*.zip' \
-            | head -n 1)"
-
-          test -n "$ZIP" || {
-            echo "ERROR: Project ZIP not found"
+          ZIP="Domino_Bascol_Supabase_v26.zip"
+          test -s "$ZIP" || {
+            echo "ERROR: $ZIP must be uploaded to the repository root."
             exit 1
           }
 
           mkdir -p /tmp/domino_source
           unzip -q "$ZIP" -d /tmp/domino_source
 
-          PROJECT_DIR="$(find /tmp/domino_source \
-            -type f -name pubspec.yaml -printf '%h\n' | head -n 1)"
+          PROJECT_DIR="/tmp/domino_source/domino_delivery"
+          test -s "$PROJECT_DIR/pubspec.yaml"
+          test -s "$PROJECT_DIR/lib/main.dart"
+          test -s "$PROJECT_DIR/lib/online/room_service.dart"
+          test -s "$PROJECT_DIR/scripts/configure_android.py"
 
-          test -n "$PROJECT_DIR" || {
-            echo "ERROR: Flutter project not found"
-            exit 1
-          }
-
-          rsync -a \
+          rsync -a --delete \
             --exclude='.git' \
             --exclude='.github' \
             "$PROJECT_DIR/" ./
 
-          test -f pubspec.yaml
-          test -f lib/main.dart
-          test -f google-services.json
+          test -s pubspec.yaml
+          test -s lib/main.dart
+          test -s lib/online/room_service.dart
 
-      - name: Prepare Android platform
+      - name: Check required Supabase configuration
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_URL" || {
+            echo "ERROR: Add SUPABASE_URL in GitHub repository Actions secrets."
+            exit 1
+          }
+          test -n "$SUPABASE_ANON_KEY" || {
+            echo "ERROR: Add SUPABASE_ANON_KEY in GitHub repository Actions secrets."
+            exit 1
+          }
+          case "$SUPABASE_URL" in
+            https://*.supabase.co) ;;
+            *) echo "ERROR: SUPABASE_URL is not a Supabase HTTPS project URL."; exit 1 ;;
+          esac
+          echo "Supabase client configuration is present."
+
+      - name: Generate Android platform
         shell: bash
         run: |
           set -euo pipefail
-
-          if [ ! -f android/app/build.gradle ] && \
-             [ ! -f android/app/build.gradle.kts ]; then
-            flutter create \
-              --platforms=android \
-              --org com.dominobascol \
-              --project-name domino_bascol_dz .
-          fi
-
-          test -f android/app/src/main/AndroidManifest.xml
-
-      - name: Configure Firebase and Android
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p android/app
-          cp google-services.json android/app/google-services.json
-
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          config = json.loads(
-              Path("google-services.json").read_text()
-          )
-
-          project = config["project_info"]
-          client = config["client"][0]
-          client_info = client["client_info"]
-          api_key = client["api_key"][0]["current_key"]
-
-          expected = {
-              "project_id": "domino-bascol-ca177",
-              "package_name": "com.dominobascol.app",
-              "app_id": "1:741309450866:android:f64881fa34b765780e50eb",
-              "api_key": "AIzaSyD_0pRIOGihVAmyrljcFfJfSDKgTCoR80Q",
-          }
-
-          actual = {
-              "project_id": project["project_id"],
-              "package_name": client_info["android_client_info"]["package_name"],
-              "app_id": client_info["mobilesdk_app_id"],
-              "api_key": api_key,
-          }
-
-          for key, value in expected.items():
-              if actual[key] != value:
-                  raise SystemExit(
-                      f"Firebase configuration mismatch: {key}"
-                  )
-
-          print("Firebase configuration verified successfully.")
-          PY
-
+          flutter create \
+            --platforms=android \
+            --org com.dominobascol \
+            --project-name domino_bascol_dz .
           python3 scripts/configure_android.py
 
-          mkdir -p android/app/src/main/java/com/dominobascol/app
-
-          cat > android/app/src/main/java/com/dominobascol/app/MainActivity.java <<'JAVA'
-          package com.dominobascol.app;
-
-          import io.flutter.embedding.android.FlutterActivity;
-
-          public class MainActivity extends FlutterActivity {
-          }
-          JAVA
-
-      - name: Configure Firebase initialization
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cat > lib/main.dart <<'DART'
-          import 'package:firebase_core/firebase_core.dart';
-          import 'package:flutter/material.dart';
-          import 'online/online_room_screen.dart';
-
-          Future<void> main() async {
-            WidgetsFlutterBinding.ensureInitialized();
-
-            try {
-              await Firebase.initializeApp(
-                options: const FirebaseOptions(
-                  apiKey: 'AIzaSyD_0pRIOGihVAmyrljcFfJfSDKgTCoR80Q',
-                  appId: '1:741309450866:android:f64881fa34b765780e50eb',
-                  messagingSenderId: '741309450866',
-                  projectId: 'domino-bascol-ca177',
-                  storageBucket: 'domino-bascol-ca177.firebasestorage.app',
-                ),
-              );
-
-              runApp(const DominoBascolApp());
-            } catch (error, stackTrace) {
-              debugPrint('Firebase initialization failed: $error');
-              debugPrintStack(stackTrace: stackTrace);
-
-              runApp(
-                FirebaseStartupErrorApp(error: error.toString()),
-              );
-            }
-          }
-
-          class DominoBascolApp extends StatelessWidget {
-            const DominoBascolApp({super.key});
-
-            @override
-            Widget build(BuildContext context) {
-              return MaterialApp(
-                debugShowCheckedModeBanner: false,
-                title: 'دومينو باسكول DZ',
-                theme: ThemeData(
-                  colorScheme: ColorScheme.fromSeed(
-                    seedColor: const Color(0xff1769d2),
-                  ),
-                  useMaterial3: true,
-                  fontFamily: 'Roboto',
-                ),
-                home: const OnlineRoomScreen(),
-              );
-            }
-          }
-
-          class FirebaseStartupErrorApp extends StatelessWidget {
-            final String error;
-
-            const FirebaseStartupErrorApp({
-              super.key,
-              required this.error,
-            });
-
-            @override
-            Widget build(BuildContext context) {
-              return MaterialApp(
-                debugShowCheckedModeBanner: false,
-                title: 'Domino Bascol',
-                theme: ThemeData(
-                  colorScheme: ColorScheme.fromSeed(
-                    seedColor: const Color(0xff1769d2),
-                  ),
-                  useMaterial3: true,
-                ),
-                home: Scaffold(
-                  backgroundColor: const Color(0xffeaf2ff),
-                  body: Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.cloud_off,
-                            size: 64,
-                            color: Color(0xff1769d2),
-                          ),
-                          const SizedBox(height: 18),
-                          const Text(
-                            'تعذّر تشغيل خدمات Firebase',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 21,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'حدث خطأ أثناء تهيئة الاتصال. '
-                            'أرسل تفاصيل الخطأ للمساعدة في إصلاحه.',
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 16),
-                          SelectableText(
-                            error,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }
-          }
-          DART
-
-      - name: Install dependencies
+      - name: Install Flutter dependencies
         run: flutter pub get
 
-      - name: Fix known Dart errors
+      - name: Run server rule tests
+        run: npm test --prefix functions
+
+      - name: Analyze Flutter source
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run Flutter tests
+        run: flutter test
+
+      - name: Build release APK
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          flutter build apk --release \
+            --dart-define="SUPABASE_URL=$SUPABASE_URL" \
+            --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+
+      - name: Verify APK and Android package
         shell: bash
         run: |
           set -euo pipefail
-
-          python3 - <<'PY'
-          from pathlib import Path
-
-          p = Path("lib/online/online_room_screen.dart")
-          s = p.read_text()
-
-          old = "    )))),"
-          if s.count(old) != 1:
-              raise SystemExit(
-                  "Unexpected parentheses in online_room_screen.dart"
-              )
-
-          s = s.replace(old, "    ))),", 1)
-
-          old_wrap = "Wrap(mainAxisSize: MainAxisSize.min, children: ["
-          if s.count(old_wrap) != 1:
-              raise SystemExit(
-                  "Expected Wrap expression not found"
-              )
-
-          s = s.replace(
-              old_wrap,
-              "Row(mainAxisSize: MainAxisSize.min, children: [",
-              1
-          )
-
-          p.write_text(s)
-          print("Source corrections applied.")
-          PY
-
-      - name: Verify Android Firebase configuration
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          test -f android/app/google-services.json
-          test -f android/app/src/main/java/com/dominobascol/app/MainActivity.java
-
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          p = Path("android/app/google-services.json")
-          data = json.loads(p.read_text())
-
-          package_name = data["client"][0]["client_info"]["android_client_info"]["package_name"]
-
-          if package_name != "com.dominobascol.app":
-              raise SystemExit("Android package name does not match Firebase.")
-
-          print("Android and Firebase package names match.")
-          PY
-
-      - name: Analyze application
-        run: flutter analyze lib --no-fatal-infos
-
-      - name: Build APK
-        run: flutter build apk --release
-
-      - name: Verify APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
           APK="build/app/outputs/flutter-apk/app-release.apk"
-
           test -s "$APK"
-
-          echo "APK successfully created."
+          grep -q 'applicationId "com.dominobascol.app"\|applicationId = "com.dominobascol.app"' \
+            android/app/build.gradle android/app/build.gradle.kts 2>/dev/null || {
+              echo "ERROR: Android applicationId is not com.dominobascol.app."
+              exit 1
+            }
+          echo "APK build verified:"
           ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Domino-Bascol-APK
+          name: Domino-Bascol-APK-Supabase
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload source for diagnosis
+      - name: Upload build source for diagnosis
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Domino-Bascol-Source
+          name: Domino-Bascol-Supabase-Source
           path: |
             lib/
             android/
-            functions/
+            supabase/
+            scripts/
             pubspec.yaml
-            firebase.json
-            firestore.rules
+            functions/
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
