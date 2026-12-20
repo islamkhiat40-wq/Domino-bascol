@@ -4,9 +4,7 @@ name: Build Domino Bascol APK
 on:
   workflow_dispatch:
   push:
-    paths:
-      - '*.zip'
-      - '.github/workflows/android-apk.yml'
+    branches: [main]
 
 permissions:
   contents: read
@@ -16,208 +14,93 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
+      - name: Get repository
+        uses: actions/checkout@v4
 
-      - name: Set up Java
-        uses: actions/setup-java@v5
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Flutter
+      - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Extract project ZIP
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Extract Flutter project
         shell: bash
         run: |
-          set -euo pipefail
-          archive="$(find . -maxdepth 1 -type f -name 'Domino_Bascol_build_ready_2026-12-18_v2*.zip' | head -n 1)"
-          test -n "$archive" || { echo "ZIP not found"; exit 1; }
-          mkdir -p extracted
-          unzip -q "$archive" -d extracted
-          project_dir="$(find extracted -type f -name pubspec.yaml -printf '%h\n' | head -n 1)"
-          test -n "$project_dir" || { echo "pubspec.yaml not found"; exit 1; }
-          echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
+          set -e
+
+          ZIP="$(find . -maxdepth 2 -type f \
+            -name 'Domino_Bascol_build_ready_2026-12-18_v2.zip' \
+            | head -n 1)"
+
+          if [ -n "$ZIP" ]; then
+            mkdir -p /tmp/domino_source
+            unzip -q "$ZIP" -d /tmp/domino_source
+
+            PROJECT_DIR="$(find /tmp/domino_source \
+              -name pubspec.yaml -print -quit | xargs dirname)"
+
+            if [ -z "$PROJECT_DIR" ]; then
+              echo "Flutter project not found in ZIP"
+              exit 1
+            fi
+
+            rsync -a \
+              --exclude='.git' \
+              --exclude='.github' \
+              "$PROJECT_DIR/" ./
+          fi
+
+          test -f pubspec.yaml || {
+            echo "pubspec.yaml not found"
+            exit 1
+          }
+
+      - name: Prepare Android
+        run: |
+          if [ ! -d android ]; then
+            flutter create \
+              --platforms=android \
+              --org com.dominobascol \
+              --project-name domino_bascol_dz .
+          fi
+
+          if [ -f scripts/configure_android.py ]; then
+            python3 scripts/configure_android.py
+          fi
 
       - name: Install dependencies
-        working-directory: ${{ env.PROJECT_DIR }}
         run: flutter pub get
 
-      - name: Create missing Android platform
-        working-directory: ${{ env.PROJECT_DIR }}
-        shell: bash
+      - name: Analyze Flutter
+        run: flutter analyze
+
+      - name: Run Flutter tests
+        run: flutter test
+
+      - name: Test backend
         run: |
-          set -euo pipefail
-          if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
-            flutter create --platforms=android --org com.dominobascol .
+          if [ -f functions/package.json ]; then
+            npm test --prefix functions
           fi
-          test -f android/app/build.gradle || test -f android/app/build.gradle.kts
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
 
-          p = Path("android/app/build.gradle")
-          if not p.exists():
-              p = Path("android/app/build.gradle.kts")
-
-          s = p.read_text()
-          s = re.sub(r'(?m)(applicationId\s*[= ]\s*)"[^"]+"', r'\1"com.dominobascol.app"', s)
-          s = re.sub(r'(?m)(namespace\s*[= ]\s*)"[^"]+"', r'\1"com.dominobascol.app"', s)
-          p.write_text(s)
-
-          if Path("google-services.json").exists():
-              Path("android/app/google-services.json").write_bytes(
-                  Path("google-services.json").read_bytes()
-              )
-          PY
-
-      - name: Configure Firebase Gradle plugin
-        working-directory: ${{ env.PROJECT_DIR }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-
-          settings_kts = Path("android/settings.gradle.kts")
-          app_kts = Path("android/app/build.gradle.kts")
-          settings_groovy = Path("android/settings.gradle")
-          app_groovy = Path("android/app/build.gradle")
-
-          if settings_kts.is_file() and app_kts.is_file():
-              settings = settings_kts
-              app = app_kts
-              declaration = '    id("com.google.gms.google-services") version "4.4.2" apply false'
-              app_plugin = '    id("com.google.gms.google-services")'
-              s = settings.read_text()
-              lines = [
-                  line for line in s.splitlines()
-                  if "com.google.gms.google-services" not in line
-              ]
-              s = "\n".join(lines) + "\n"
-              if "plugins {" not in s:
-                  raise SystemExit("Gradle plugins block missing in settings.gradle.kts")
-              s = s.replace("plugins {", "plugins {\n" + declaration, 1)
-              settings.write_text(s)
-
-              a = app.read_text()
-              if "com.google.gms.google-services" not in a:
-                  marker = 'id("dev.flutter.flutter-gradle-plugin")'
-                  if marker in a:
-                      a = a.replace(marker, marker + "\n" + app_plugin, 1)
-                  elif "plugins {" in a:
-                      a = a.replace("plugins {", "plugins {\n" + app_plugin, 1)
-                  else:
-                      raise SystemExit("App Gradle plugins block missing")
-                  app.write_text(a)
-
-          elif settings_groovy.is_file() and app_groovy.is_file():
-              settings = settings_groovy
-              app = app_groovy
-              declaration = "    id 'com.google.gms.google-services' version '4.4.2' apply false"
-              app_plugin = "    id 'com.google.gms.google-services'"
-              s = settings.read_text()
-              lines = [
-                  line for line in s.splitlines()
-                  if "com.google.gms.google-services" not in line
-              ]
-              s = "\n".join(lines) + "\n"
-              if "plugins {" not in s:
-                  raise SystemExit("Gradle plugins block missing in settings.gradle")
-              s = s.replace("plugins {", "plugins {\n" + declaration, 1)
-              settings.write_text(s)
-
-              a = app.read_text()
-              if "com.google.gms.google-services" not in a:
-                  marker = "id 'dev.flutter.flutter-gradle-plugin'"
-                  if marker in a:
-                      a = a.replace(marker, marker + "\n" + app_plugin, 1)
-                  elif "plugins {" in a:
-                      a = a.replace("plugins {", "plugins {\n" + app_plugin, 1)
-                  else:
-                      raise SystemExit("App Gradle plugins block missing")
-                  app.write_text(a)
-          else:
-              raise SystemExit("Matching Android Gradle files not found")
-
-          if not Path("android/app/google-services.json").is_file():
-              raise SystemExit("Firebase google-services.json is missing")
-
-          print("Firebase plugin version 4.4.2 configured successfully")
-          PY
-
-      - name: Ensure Android MainActivity exists
-        working-directory: ${{ env.PROJECT_DIR }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p android/app/src/main/java/com/dominobascol/app
-          cat > android/app/src/main/java/com/dominobascol/app/MainActivity.java <<'JAVA'
-          package com.dominobascol.app;
-
-          import io.flutter.embedding.android.FlutterActivity;
-
-          public class MainActivity extends FlutterActivity {
-          }
-          JAVA
-          echo "Created Android launcher activity."
-
-      - name: Fix Dart compile errors
-        working-directory: ${{ env.PROJECT_DIR }}
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          p = Path("lib/online/online_room_screen.dart")
-          s = p.read_text()
-
-          old = "    )))),"
-          if s.count(old) != 1:
-              raise SystemExit("Unexpected closing parentheses; stopping safely.")
-          s = s.replace(old, "    ))),", 1)
-
-          old_wrap = "Wrap(mainAxisSize: MainAxisSize.min, children: ["
-          if s.count(old_wrap) != 1:
-              raise SystemExit("Unexpected Wrap expression; stopping safely.")
-          s = s.replace(old_wrap, "Row(mainAxisSize: MainAxisSize.min, children: [", 1)
-
-          p.write_text(s)
-          PY
-
-      - name: Check Dart code
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: flutter analyze lib --no-fatal-infos
-
-      - name: Build APK
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Build release APK
         run: flutter build apk --release
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: domino-bascol-release-apk
-          path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          name: Domino-Bascol-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
-
-      - name: Package source for diagnosis
-        shell: bash
-        run: |
-          set -euo pipefail
-          diagnostic_zip="$RUNNER_TEMP/domino-bascol-source-diagnostic.zip"
-          cd "${{ env.PROJECT_DIR }}"
-          rm -f "$diagnostic_zip"
-          zip -qr "$diagnostic_zip" . -x "build/*" ".dart_tool/*" "domino-bascol-source-diagnostic.zip"
-          test -s "$diagnostic_zip"
-          cp "$diagnostic_zip" "$GITHUB_WORKSPACE/domino-bascol-source-diagnostic.zip"
-
-      - name: Upload source diagnostic
-        uses: actions/upload-artifact@v4
-        with:
-          name: domino-bascol-source-diagnostic
-          path: domino-bascol-source-diagnostic.zip
-          if-no-files-found: error
+          retention-days: 30
