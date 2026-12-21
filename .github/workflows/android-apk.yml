@@ -75,7 +75,6 @@ jobs:
 
           print("Repaired exactly 4 confirmed quote errors.")
           print("Moved the library directive before other directives.")
-          PY
 
       - name: Verify repaired Dart source
         run: |
@@ -143,8 +142,20 @@ jobs:
       - name: Flutter analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
+      - name: Print 1-vs-1 diagnostic source
+        run: |
+          set -euo pipefail
+          echo "========== 1-VS-1 TEST FILE =========="
+          nl -ba test/domino_bascol_1v1_engine_test.dart | sed -n '1,240p'
+          echo "========== 1-VS-1 ENGINE CONSTRUCTOR =========="
+          nl -ba lib/game/domino_bascol_1v1_engine.dart | sed -n '1,190p'
+          echo "========== 1-VS-1 ENGINE ROUND SCORING =========="
+          grep -n -E 'close|tie|winner|score|draw|stock|boneyard|blocked|finish|round' lib/game/domino_bascol_1v1_engine.dart || true
+          echo "========== ENGINE REMAINDER =========="
+          nl -ba lib/game/domino_bascol_1v1_engine.dart | sed -n '190,430p'
+
       - name: Flutter tests
-        run: flutter test
+        run: flutter test --reporter expanded
 
       - name: Build APK
         env:
