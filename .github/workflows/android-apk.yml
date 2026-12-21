@@ -1,3 +1,4 @@
+
 name: Build Domino Bascol APK
 
 on:
@@ -39,42 +40,36 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           p = Path("lib/game/domino_bascol_1v1_engine.dart")
           source = p.read_text()
+
+          # Escape apostrophes that break single-quoted Dart strings.
+          source, count = re.subn(
+              r"(?<=[A-Za-z0-9_$}])'(?=s\b)",
+              r"\\'",
+              source
+          )
+
+          # Move the library directive before other directives.
           lines = source.splitlines()
-
-          # Fix the four malformed "It's" strings reported by Dart.
-          fixed = 0
-          for number in (165, 204, 219, 223):
-              line = lines[number - 1]
-              if "It's" in line:
-                  count = line.count("It's")
-                  lines[number - 1] = line.replace("It's", "It\\'s")
-                  fixed += count
-
-          if fixed < 4:
-              raise SystemExit(
-                  f"Expected at least 4 malformed strings, fixed only {fixed}. "
-                  "Stopping rather than changing unknown code."
-              )
-
-          # A Dart library directive must be before imports and other directives.
           libraries = [
               line for line in lines
               if line.strip().startswith("library ")
           ]
+
           if len(libraries) != 1:
               raise SystemExit(
-                  f"Expected one library directive, found {len(libraries)}."
+                  f"Expected one library directive, found {len(libraries)}"
               )
 
-          library_line = libraries[0]
-          lines = [line for line in lines if line != library_line]
-          lines.insert(0, library_line)
+          library = libraries[0]
+          lines = [line for line in lines if line != library]
+          lines.insert(0, library)
 
-          p.write_text("\\n".join(lines) + "\\n")
-          print(f"Moved library directive and repaired {fixed} strings.")
+          p.write_text("\n".join(lines) + "\n")
+          print(f"Library directive moved; escaped {count} apostrophes.")
           PY
 
       - name: Set up Java
