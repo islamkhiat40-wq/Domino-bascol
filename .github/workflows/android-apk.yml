@@ -1,4 +1,5 @@
-name: Build Domino Bascol APK (Supabase)
+
+name: Build Domino Bascol APK
 
 on:
   workflow_dispatch:
@@ -9,11 +10,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: domino-bascol-apk-${{ github.ref }}
+  group: domino-bascol-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-android:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -21,13 +22,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Extract project ZIP
+        run: |
+          set -euo pipefail
+          ZIP="Domino-Bascol-GitHub-Source-2026-12-21.zip"
+          test -s "$ZIP"
+          mkdir -p /tmp/domino-source
+          unzip -q "$ZIP" -d /tmp/domino-source
+          test -f /tmp/domino-source/domino_src/pubspec.yaml
+          cp -a /tmp/domino-source/domino_src/. .
+          test -f pubspec.yaml
+          test -f lib/main.dart
+          test -f android/app/build.gradle.kts
+
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Node.js
+      - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -38,24 +52,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Extract Supabase Flutter project
-        shell: bash
-        run: |
-          set -euo pipefail
-          ZIP="Domino_Bascol_Supabase_v26.zip"
-          test -s "$ZIP"
-          mkdir -p /tmp/domino_source
-          unzip -q "$ZIP" -d /tmp/domino_source
-          PROJECT_DIR="/tmp/domino_source/domino_delivery"
-          test -s "$PROJECT_DIR/pubspec.yaml"
-          test -s "$PROJECT_DIR/lib/main.dart"
-          test -s "$PROJECT_DIR/lib/online/room_service.dart"
-          test -s "$PROJECT_DIR/scripts/configure_android.py"
-          rsync -a --delete --exclude='.git' --exclude='.github' "$PROJECT_DIR/" ./
-          test -s pubspec.yaml
-          test -s lib/main.dart
-
-      - name: Check Supabase configuration
+      - name: Check Supabase secrets
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -63,49 +60,33 @@ jobs:
           set -euo pipefail
           test -n "$SUPABASE_URL"
           test -n "$SUPABASE_ANON_KEY"
-          case "$SUPABASE_URL" in
-            https://*.supabase.co) ;;
-            *) echo "Invalid Supabase URL"; exit 1 ;;
-          esac
 
-      - name: Generate Android platform
-        run: |
-          set -euo pipefail
-          flutter create --platforms=android --org com.dominobascol --project-name domino_bascol_dz .
-          python3 scripts/configure_android.py
+      - name: Configure Android
+        run: python3 scripts/configure_android.py
 
-      - name: Install Flutter dependencies
+      - name: Install dependencies
         run: flutter pub get
 
-      - name: Run server rule tests
+      - name: Test server
         run: npm test --prefix functions
 
-      - name: Remove obsolete Flutter tests
-        run: |
-          set -euo pipefail
-          rm -f test/domino_engine_test.dart test/widget_test.dart
-          if [ -d test ] && ! find test -name '*_test.dart' -print -quit | grep -q .; then
-            rmdir test 2>/dev/null || true
-          fi
+      - name: Test Android configuration
+        run: python3 scripts/test_configure_android.py
 
-      - name: Analyze Flutter source
+      - name: Test SQL contract
+        run: python3 scripts/test_sql_contract.py
+
+      - name: Flutter analyze
         run: flutter analyze --no-fatal-infos
 
-      - name: Run Flutter tests when present
-        run: |
-          set -euo pipefail
-          if [ -d test ] && find test -name '*_test.dart' -print -quit | grep -q .; then
-            flutter test
-          else
-            echo "No current Flutter test files."
-          fi
+      - name: Flutter tests
+        run: flutter test
 
-      - name: Build release APK
+      - name: Build APK
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          set -euo pipefail
           flutter build apk --release \
             --dart-define="SUPABASE_URL=$SUPABASE_URL" \
             --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
@@ -115,28 +96,13 @@ jobs:
           set -euo pipefail
           APK="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK"
-          grep -q 'applicationId "com.dominobascol.app"\|applicationId = "com.dominobascol.app"' android/app/build.gradle android/app/build.gradle.kts 2>/dev/null
+          grep -q 'applicationId = "com.dominobascol.app"' android/app/build.gradle.kts
           ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Domino-Bascol-APK-Supabase
+          name: Domino-Bascol-APK
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30
-
-      - name: Upload build source for diagnosis
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Domino-Bascol-Supabase-Source
-          path: |
-            lib/
-            android/
-            supabase/
-            scripts/
-            pubspec.yaml
-            functions/
-          if-no-files-found: warn
-          retention-days: 7
