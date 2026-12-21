@@ -35,7 +35,7 @@ jobs:
           test -f lib/main.dart
           test -f scripts/configure_android.py
 
-      - name: Repair 1-vs-1 Dart syntax
+      - name: Repair 1-vs-1 Dart strings
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -45,14 +45,20 @@ jobs:
           p = Path("lib/game/domino_bascol_1v1_engine.dart")
           source = p.read_text()
 
-          # Escape apostrophes occurring inside words.
+          # Escape apostrophes immediately after Dart interpolation.
           source, count = re.subn(
-              r"(?<=[A-Za-z])'(?=[A-Za-z])",
-              r"\\'",
+              r"\}'(?=[A-Za-z])",
+              lambda _: "}\\'",
               source
           )
 
-          # Move the library directive before imports and other directives.
+          if count < 4:
+              raise SystemExit(
+                  f"Expected at least 4 interpolation apostrophes; repaired {count}. "
+                  "Stopping to avoid an unsafe build."
+              )
+
+          # Move the library directive before imports.
           lines = source.splitlines()
           libraries = [
               line for line in lines
@@ -69,7 +75,7 @@ jobs:
           lines.insert(0, library)
 
           p.write_text("\n".join(lines) + "\n")
-          print(f"Library directive moved; escaped {count} apostrophes.")
+          print(f"Repaired {count} interpolation apostrophes.")
           PY
 
       - name: Set up Java
