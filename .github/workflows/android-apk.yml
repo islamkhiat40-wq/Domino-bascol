@@ -35,48 +35,15 @@ jobs:
           test -f lib/main.dart
           test -f scripts/configure_android.py
 
-      - name: Repair 1-vs-1 Dart strings
+      - name: Diagnose 1-vs-1 Dart source
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          p = Path("lib/game/domino_bascol_1v1_engine.dart")
-          source = p.read_text()
-
-          # Escape apostrophes immediately after Dart interpolation.
-          source, count = re.subn(
-              r"\}'(?=[A-Za-z])",
-              lambda _: "}\\'",
-              source
-          )
-
-          if count < 4:
-              raise SystemExit(
-                  f"Expected at least 4 interpolation apostrophes; repaired {count}. "
-                  "Stopping to avoid an unsafe build."
-              )
-
-          # Move the library directive before imports.
-          lines = source.splitlines()
-          libraries = [
-              line for line in lines
-              if line.strip().startswith("library ")
-          ]
-
-          if len(libraries) != 1:
-              raise SystemExit(
-                  f"Expected one library directive, found {len(libraries)}"
-              )
-
-          library = libraries[0]
-          lines = [line for line in lines if line != library]
-          lines.insert(0, library)
-
-          p.write_text("\n".join(lines) + "\n")
-          print(f"Repaired {count} interpolation apostrophes.")
-          PY
+          FILE="lib/game/domino_bascol_1v1_engine.dart"
+          test -s "$FILE"
+          echo "========== SOURCE LINES 130-250 =========="
+          nl -ba "$FILE" | sed -n '130,250p'
+          echo "========== SOURCE END =========="
+          echo "Total lines: $(wc -l < "$FILE")"
 
       - name: Set up Java
         uses: actions/setup-java@v4
