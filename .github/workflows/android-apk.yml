@@ -45,14 +45,14 @@ jobs:
           p = Path("lib/game/domino_bascol_1v1_engine.dart")
           source = p.read_text()
 
-          # Escape apostrophes that break single-quoted Dart strings.
+          # Escape apostrophes occurring inside words.
           source, count = re.subn(
-              r"(?<=[A-Za-z0-9_$}])'(?=s\b)",
+              r"(?<=[A-Za-z])'(?=[A-Za-z])",
               r"\\'",
               source
           )
 
-          # Move the library directive before other directives.
+          # Move the library directive before imports and other directives.
           lines = source.splitlines()
           libraries = [
               line for line in lines
