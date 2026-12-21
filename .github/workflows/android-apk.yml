@@ -156,6 +156,14 @@ jobs:
                   "      ..removeWhere((tile) => tile.sameTile(t(1, 6)))",
               "      ..remove(t(0, 6));":
                   "      ..removeWhere((tile) => tile.sameTile(t(0, 6)));",
+              "    expect(result.drawn, [t(4, 4), t(1, 6), t(0, 6)]);":
+                  """    expect(result.drawn.length, 3);
+              expect(result.drawn[0].sameTile(t(4, 4)), isTrue);
+              expect(result.drawn[1].sameTile(t(1, 6)), isTrue);
+              expect(result.drawn[2].sameTile(t(0, 6)), isTrue);""",
+              "    expect(result.playableTile, t(0, 6));":
+                  """    expect(result.playableTile, isNotNull);
+              expect(result.playableTile!.sameTile(t(0, 6)), isTrue);""",
           }
 
           for old, new in replacements.items():
@@ -185,8 +193,7 @@ jobs:
 
           replacement = """    engine.beginClose(closer: PlayerId.playerA, closingTile: t(6, 6));
 
-              // Preserve the original hands' pip totals:
-              // draw one stock tile, play it immediately, then change turn.
+              // Draw and immediately play every stock tile in alternating turns.
               final stock = rest(a, b);
               for (var i = 0; i < stock.length; i++) {
                 final player = i.isEven ? PlayerId.playerB : PlayerId.playerA;
@@ -221,8 +228,9 @@ jobs:
           path.write_text(source, encoding="utf-8")
 
           print("Fixed tile removal using sameTile.")
-          print("Kept the original equal-pip test hands unchanged.")
-          print("Changed the tie test to alternate draw-and-play turns.")
+          print("Fixed tile comparisons using sameTile.")
+          print("Kept the original equal-pip tie-test hands.")
+          print("Alternated draw-and-play turns in the tie test.")
           PY
 
       - name: Verify 1-vs-1 test fixtures
