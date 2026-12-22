@@ -79,6 +79,49 @@ jobs:
           test -s android/app/build.gradle.kts || \
             test -s android/app/build.gradle
 
+      - name: Repair known 1v1 Dart syntax issues
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          path = Path("lib/game/domino_bascol_1v1_engine.dart")
+
+          if not path.is_file():
+              print(f"ERROR: Missing Dart engine file: {path}")
+              sys.exit(1)
+
+          source = path.read_text(encoding="utf-8")
+
+          # A Dart library directive must appear before import/export/part directives.
+          library_matches = list(
+              re.finditer(r"(?m)^[ \t]*library[ \t]+[^;\n]+;[ \t]*\n?", source)
+          )
+
+          if len(library_matches) > 1:
+              print("ERROR: More than one library directive was found.")
+              sys.exit(1)
+
+          if library_matches:
+              library_line = library_matches[0].group(0).strip()
+              source = (
+                  source[:library_matches[0].start()]
+                  + source[library_matches[0].end():]
+              )
+              source = library_line + "\n\n" + source.lstrip()
+
+          # Repair apostrophes escaped with an extra backslash in Dart strings.
+          source = source.replace("\\\\'", "\\'")
+
+          path.write_text(source, encoding="utf-8")
+
+          print("Dart engine syntax repair step completed.")
+          PY
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
