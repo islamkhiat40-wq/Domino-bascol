@@ -30,28 +30,20 @@ jobs:
           if [ -f pubspec.yaml ] && [ -f lib/main.dart ]; then
             echo "Using Flutter project at repository root."
           else
-            ZIP_FILE=""
+            ZIP_FILE="Domino-Bascol-FIXED-Source-2026-12-22.zip"
 
-            for candidate in \
-              "Domino-Bascol-FIXED-Source-2026-12-22.zip" \
-              "Domino-Bascol-GitHub-Ready-1v1-2v2-FIXED-2026-12-22.zip" \
-              "Domino-Bascol-GitHub-Ready-1v1-2v2-2026-12-22.zip" \
-              "Domino-Bascol-1v1-Source-2026-12-22-verified.zip" \
-              "Domino-Bascol-GitHub-Source-2026-12-21.zip"; do
-              if [ -s "$candidate" ]; then
-                ZIP_FILE="$candidate"
-                break
-              fi
-            done
-
-            if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: Flutter source ZIP not found."
+            if [ ! -s "$ZIP_FILE" ]; then
+              echo "ERROR: The corrected source ZIP is missing."
+              echo "Required file: $ZIP_FILE"
+              echo "Upload the corrected ZIP to the repository root."
               exit 1
             fi
 
-            echo "Extracting: $ZIP_FILE"
+            echo "Extracting corrected source: $ZIP_FILE"
             mkdir -p /tmp/domino-source
             unzip -q "$ZIP_FILE" -d /tmp/domino-source
+
+            PROJECT_DIR=""
 
             if [ -f /tmp/domino-source/Domino-Bascol/pubspec.yaml ]; then
               PROJECT_DIR="/tmp/domino-source/Domino-Bascol"
@@ -60,12 +52,12 @@ jobs:
             elif [ -f /tmp/domino-source/domino_delivery/pubspec.yaml ]; then
               PROJECT_DIR="/tmp/domino-source/domino_delivery"
             else
-              PROJECT_DIR="$(find /tmp/domino-source -name pubspec.yaml -printf '%h\n' | head -n 1)"
+              PROJECT_DIR="$(find /tmp/domino-source -name pubspec.yaml -printf '%h\n' | head -n 1 || true)"
             fi
 
             if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/lib/main.dart" ]; then
-              echo "ERROR: Flutter project root not found in ZIP."
-              find /tmp/domino-source -maxdepth 4 -name pubspec.yaml -print
+              echo "ERROR: Flutter project root not found in corrected ZIP."
+              find /tmp/domino-source -maxdepth 5 -name pubspec.yaml -print
               exit 1
             fi
 
@@ -82,6 +74,8 @@ jobs:
 
           test -s android/app/build.gradle.kts || \
             test -s android/app/build.gradle
+
+          echo "Corrected Flutter source is ready."
 
       - name: Repair known 1v1 Dart syntax issues
         shell: bash
