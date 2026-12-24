@@ -1,178 +1,1146 @@
-name: Build Domino Bascol APK (Supabase)
+import 'package:flutter/material.dart';
+import 'room_models.dart';
+import 'room_service.dart';
+import 'voice_service.dart';
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
+/// Arabic online lobby + playable two-ended domino table.
+/// Add this screen to the app after Supabase.initialize().
+class OnlineRoomScreen extends StatefulWidget {
+  const OnlineRoomScreen({super.key, this.roomService, this.voiceService});
+  final RoomService? roomService;
+  final VoiceService? voiceService;
 
-permissions:
-  contents: read
+  @override
+  State<OnlineRoomScreen> createState() => _OnlineRoomScreenState();
+}
 
-concurrency:
-  group: domino-bascol-apk-${{ github.ref }}
-  cancel-in-progress: true
+class _OnlineRoomScreenState extends State<OnlineRoomScreen> {
+  late final RoomService _rooms = widget.roomService ?? RoomService();
+  late final VoiceService _voice = widget.voiceService ?? VoiceService();
+  final _name = TextEditingController();
+  final _code = TextEditingController();
+  late final Future<void> _ready = _rooms.ensureSignedIn().then((_) {});
+  String? _roomCode;
+  bool _busy = false;
+  String _selectedGameMode = '2v2';
+  String? _dragHoverSide;
+  bool _voiceMuted = false;
 
-jobs:
-  build-android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  @override
+  void dispose() {
+    _name.dispose();
+    _code.dispose();
+    _voice.dispose();
+    super.dispose();
+  }
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+  Future<void> _do(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
-      - name: Prepare project source
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -f pubspec.yaml ] && [ -f lib/main.dart ]; then
-            echo "Using Flutter project at repository root."
-          else
-            ZIP_FILE="Domino-Bascol-BOTS-Source-2026-12-24-FIXED.zip"
-            test -s "$ZIP_FILE" || { echo "ERROR: Corrected source ZIP is missing."; exit 1; }
-            mkdir -p /tmp/domino-source
-            unzip -q "$ZIP_FILE" -d /tmp/domino-source
-            PROJECT_DIR="$(find /tmp/domino-source -name pubspec.yaml -printf '%h\n' | head -n 1 || true)"
-            if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/lib/main.dart" ]; then
-              echo "ERROR: Flutter project root not found."; exit 1
-            fi
-            cp -a "$PROJECT_DIR"/. .
-          fi
-          test -s pubspec.yaml
-          test -s lib/main.dart
-          test -s lib/online/room_service.dart
-          test -s lib/game/domino_bascol_1v1_engine.dart
-          test -s test/domino_bascol_1v1_engine_test.dart
-          test -s supabase/functions/domino-room/index.ts
-          test -s scripts/configure_android.py
-          test -s android/app/src/main/AndroidManifest.xml
-          echo "Corrected Flutter source is ready."
+  Future<void> _createRoom() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      _message('اكتب اسمك أولاً');
+      return;
+    }
+    await _do(() async {
+      final room = await _rooms.createRoom(
+        playerName: name,
+        gameMode: _selectedGameMode,
+      );
+      if (!mounted) return;
+      setState(() {
+        _roomCode.text = room.code;
+        _roomCode = room.code;
+      });
+    });
+  }
 
-      - name: Repair known 1v1 Dart syntax issues
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-          path = Path("lib/game/domino_bascol_1v1_engine.dart")
-          source = path.read_text(encoding="utf-8")
-          matches = list(re.finditer(r"(?m)^[ \t]*library[ \t]+[^;\n]+;[ \t]*\n?", source))
-          if len(matches) > 1:
-              sys.exit("More than one library directive found.")
-          if matches:
-              line = matches[0].group(0).strip()
-              source = source[:matches[0].start()] + source[matches[0].end():]
-              source = line + "\n\n" + source.lstrip()
-          source = source.replace("\\\\'", "\\'")
-          path.write_text(source, encoding="utf-8")
-          print("1v1 syntax repair completed.")
-          PY
+  Future<void> _joinRoom() async {
+    final name = _name.text.trim();
+    final code = _code.text.trim();
+    if (name.isEmpty || code.isEmpty) {
+      _message('اكتب اسمك ورمز الطاولة');
+      return;
+    }
+    await _do(() async {
+      await _rooms.joinRoom(code: code, playerName: name);
+      if (!mounted) return;
+      setState(() => _roomCode = code);
+    });
+  }
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+  void _message(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
+  Future<void> _changeToSpectator(String code) async {
+    await _do(() => _rooms.changeToSpectator(code));
+  }
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
+  Future<void> _leaveRoom() async {
+    final code = _roomCode;
+    if (code == null) return;
+    await _do(() async {
+      await _rooms.leaveRoom(code);
+      if (!mounted) return;
+      setState(() => _roomCode = null);
+    });
+  }
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
+  Future<void> _toggleVoice() async {
+    await _do(() async {
+      if (_voiceMuted) {
+        await _voice.unmute();
+      } else {
+        await _voice.mute();
+      }
+      if (mounted) setState(() => _voiceMuted = !_voiceMuted);
+    });
+  }
 
-      - name: Check Supabase configuration
-        shell: bash
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: |
-          set -euo pipefail
-          test -n "$SUPABASE_URL" || { echo "Missing SUPABASE_URL secret"; exit 1; }
-          test -n "$SUPABASE_ANON_KEY" || { echo "Missing SUPABASE_ANON_KEY secret"; exit 1; }
-          case "$SUPABASE_URL" in
-            https://*.supabase.co) ;;
-            *) echo "Invalid SUPABASE_URL"; exit 1 ;;
-          esac
+  Future<void> _playDraggedTile(String tileId, String side) async {
+    final code = _roomCode;
+    if (code == null) return;
+    await _do(() => _rooms.playTile(
+          code: code,
+          tileId: tileId,
+          side: side,
+        ));
+  }
 
-      - name: Configure Android project and force landscape
-        run: python3 scripts/configure_android.py
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<void>(
+      future: _ready,
+      builder: (context, ready) {
+        if (ready.connectionState != ConnectionState.done) {
+          return const Scaffold(
+            backgroundColor: Color(0xff0c2742),
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (ready.hasError) {
+          return Scaffold(
+            backgroundColor: const Color(0xff0c2742),
+            body: Center(
+              child: Text(
+                'تعذر الاتصال بالخادم\n${ready.error}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
+          );
+        }
+        final code = _roomCode;
+        if (code == null) return _buildLobby();
+        return StreamBuilder<DominoRoom?>(
+          stream: _rooms.watchRoom(code),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Scaffold(
+                backgroundColor: Color(0xff0c2742),
+                body: Center(child: CircularProgressIndicator()),
+              );
+            }
+            final room = snapshot.data;
+            if (room == null) {
+              return Scaffold(
+                backgroundColor: const Color(0xff0c2742),
+                body: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'الطاولة غير موجودة أو انتهت',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      const SizedBox(height: 12),
+                      ElevatedButton(
+                        onPressed: () => setState(() => _roomCode = null),
+                        child: const Text('العودة'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            return _buildRoom(room);
+          },
+        );
+      },
+    );
+  }
 
-      - name: Install Flutter dependencies
-        run: flutter pub get
+  Widget _buildLobby() {
+    return Scaffold(
+      backgroundColor: const Color(0xff0c2742),
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final compact = bounds.maxWidth > bounds.maxHeight;
+            return Padding(
+              padding: const EdgeInsets.all(12),
+              child: compact
+                  ? Row(
+                      children: [
+                        Expanded(
+                          flex: 5,
+                          child: _profileHeader(compact: true),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          flex: 6,
+                          child: _lobbyControls(compact: true),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      children: [
+                        _profileHeader(),
+                        const SizedBox(height: 16),
+                        _heroDominoTable(),
+                        const SizedBox(height: 16),
+                        Expanded(child: _lobbyControls()),
+                      ],
+                    ),
+            );
+          },
+        ),
+      ),
+    );
+  }
 
-      - name: Run server rule tests
-        run: npm test --prefix functions
+  Widget _buildRoom(DominoRoom room) {
+    final isHost = room.hostId == room.currentUserId;
+    final me = room.players.where((p) => p.id == room.currentUserId);
+    final isPlayer = me.isNotEmpty;
+    return Scaffold(
+      backgroundColor: const Color(0xff0c2742),
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final compact = bounds.maxWidth > bounds.maxHeight;
+            return compact
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+                    child: Column(children: [
+                      _profileHeader(compact: true),
+                      const SizedBox(height: 8),
+                      Expanded(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              flex: 5,
+                              child: _heroDominoTable(compact: true),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              flex: 6,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.center,
+                                child: _lobbyControls(compact: true),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ]),
+                  )
+                : Column(
+                    children: [
+                      _profileHeader(),
+                      Expanded(child: _roomContent(room, isHost, isPlayer)),
+                    ],
+                  );
+          },
+        ),
+      ),
+    );
+  }
 
-      - name: Run source contract checks
-        run: |
-          set -euo pipefail
-          python3 scripts/test_configure_android.py
-          python3 scripts/test_sql_contract.py
+  Widget _profileHeader({bool compact = false}) => Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 9 : 14,
+          vertical: compact ? 4 : 10,
+        ),
+        decoration: BoxDecoration(
+          color: const Color(0xdd2b1c14),
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: const [
+            BoxShadow(
+              color: Colors.black45,
+              blurRadius: 14,
+              offset: Offset(0, 6),
+            )
+          ],
+        ),
+        child: Row(children: [
+          Container(
+            width: compact ? 34 : 48,
+            height: compact ? 34 : 48,
+            decoration: BoxDecoration(
+              color: const Color(0xffffc34d),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white, width: 2),
+            ),
+            child: Icon(
+              Icons.person_rounded,
+              size: compact ? 23 : 32,
+              color: const Color(0xff58371f),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'DOMINO BASCOL',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: compact ? 14 : 17,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: .8,
+                  ),
+                ),
+                Text(
+                  'مرحباً بك في طاولتك',
+                  style: TextStyle(
+                    color: Color(0xffffd9aa),
+                    fontSize: compact ? 9 : 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Icon(
+            Icons.emoji_events_rounded,
+            color: const Color(0xffffd04f),
+            size: compact ? 22 : 29,
+          ),
+        ]),
+      );
 
-      - name: Analyze Flutter source
-        run: flutter analyze --no-fatal-infos
+  Widget _heroDominoTable({bool compact = false}) => Container(
+        height: compact ? 150 : 205,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xff1768b5),
+              Color(0xff0d3c70),
+              Color(0xff082747),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: const Color(0xffffd27b), width: 2),
+          boxShadow: const [
+            BoxShadow(
+              color: Colors.black38,
+              blurRadius: 16,
+              offset: Offset(0, 7),
+            )
+          ],
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned.fill(
+              child: CustomPaint(painter: _TablePatternPainter()),
+            ),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.grid_view_rounded,
+                  size: compact ? 35 : 48,
+                  color: const Color(0xffffd27b),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'DOMINO BASCOL',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: compact ? 18 : 24,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.5,
+                  ),
+                ),
+                const Text(
+                  'العب مع أصدقائك',
+                  style: TextStyle(
+                    color: Color(0xffffe2b3),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
 
-      - name: Run Flutter tests
-        run: flutter test --reporter expanded
+  Widget _lobbyControls({bool compact = false}) {
+    if (compact) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: const Color(0xeef4eee5),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'اختر نمط اللعب',
+              style: TextStyle(
+                color: Color(0xff39291e),
+                fontSize: 15,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 38,
+              child: SegmentedButton<String>(
+                showSelectedIcon: false,
+                style: SegmentedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  selectedBackgroundColor: const Color(0xff1768b5),
+                  selectedForegroundColor: Colors.white,
+                  foregroundColor: const Color(0xff26384a),
+                ),
+                segments: const [
+                  ButtonSegment(value: '2v2', label: Text('2 ضد 2')),
+                  ButtonSegment(value: '1v1', label: Text('1 ضد 1')),
+                ],
+                selected: {_selectedGameMode},
+                onSelectionChanged: (value) {
+                  setState(() => _selectedGameMode = value.first);
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 38,
+              child: TextField(
+                controller: _name,
+                decoration: const InputDecoration(
+                  labelText: 'اسم اللاعب',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                ),
+              ),
+            ),
+            const SizedBox(height: 7),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: _busy ? null : _createRoom,
+                icon: const Icon(Icons.add_circle_outline, size: 17),
+                label: const Text('إنشاء طاولة'),
+              ),
+            ),
+            const SizedBox(height: 5),
+            SizedBox(
+              height: 38,
+              child: TextField(
+                controller: _code,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(
+                  labelText: 'رمز الطاولة',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _busy ? null : _joinRoom,
+                icon: const Icon(Icons.login, size: 17),
+                label: const Text('دخول إلى طاولة'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: const Color(0xfff4eee5),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'اختر نمط اللعب',
+              style: TextStyle(
+                color: Color(0xff39291e),
+                fontSize: 20,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: 12),
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: '2v2', label: Text('2 ضد 2')),
+                ButtonSegment(value: '1v1', label: Text('1 ضد 1')),
+              ],
+              selected: {_selectedGameMode},
+              onSelectionChanged: (value) {
+                setState(() => _selectedGameMode = value.first);
+              },
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _name,
+              decoration: const InputDecoration(
+                labelText: 'اسم اللاعب',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.person),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: _busy ? null : _createRoom,
+                icon: const Icon(Icons.add_circle_outline),
+                label: const Text('إنشاء طاولة جديدة'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _code,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(
+                labelText: 'رمز الطاولة',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.tag),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _busy ? null : _joinRoom,
+                icon: const Icon(Icons.login),
+                label: const Text('دخول إلى طاولة موجودة'),
+              ),
+            ),
+            if (_busy) const LinearProgressIndicator(),
+          ],
+        ),
+      ),
+    );
+  }
 
-      - name: Build release APK
-        shell: bash
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: |
-          set -euo pipefail
-          flutter build apk --release \
-            --dart-define="SUPABASE_URL=$SUPABASE_URL" \
-            --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+  Widget _roomContent(DominoRoom room, bool isHost, bool isPlayer) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'رمز الطاولة: ${room.code}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('رمز الطاولة ظاهر للمشاركة')),
+                  );
+                },
+                icon: const Icon(Icons.copy, color: Colors.white),
+              ),
+              IconButton(
+                onPressed: _busy ? null : _leaveRoom,
+                icon: const Icon(Icons.exit_to_app, color: Colors.white),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: room.status == 'playing'
+              ? _gameTable(room, isHost, isPlayer)
+              : _waitingRoom(room, isHost, isPlayer),
+        ),
+      ],
+    );
+  }
 
-      - name: Verify APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK="build/app/outputs/flutter-apk/app-release.apk"
-          test -s "$APK"
-          grep -q 'android:screenOrientation="landscape"' android/app/src/main/AndroidManifest.xml
-          if [ -f android/app/build.gradle.kts ]; then
-            grep -q 'applicationId = "com.dominobascol.app"' android/app/build.gradle.kts
-          else
-            grep -q 'applicationId "com.dominobascol.app"' android/app/build.gradle
-          fi
-          ls -lh "$APK"
+  Widget _waitingRoom(DominoRoom room, bool isHost, bool isPlayer) {
+    final spectatorItems = room.spectators.take(3).toList();
+    return Padding(
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        children: [
+          const Text(
+            'قاعة الانتظار',
+            style: TextStyle(
+              color: Color(0xffffe4b7),
+              fontWeight: FontWeight.w900,
+              fontSize: 20,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: _playersXLayout(room, compact: false),
+          ),
+          if (room.spectators.isNotEmpty) ...[
+            const Divider(color: Colors.white24),
+            const Text(
+              'المتفرجون',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            Wrap(
+              spacing: 6,
+              children: spectatorItems
+                  .map((s) => Chip(
+                        label: Text(s.name),
+                        avatar: const Icon(Icons.visibility, size: 16),
+                      ))
+                  .toList(),
+            ),
+          ],
+          if (room.status == 'waiting')
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 38),
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+              ),
+              onPressed: _busy ? null : () => _changeToSpectator(room.code),
+              icon: const Icon(Icons.visibility, size: 17),
+              label: const FittedBox(
+                child: Text('اترك مقعدك وادخل كمتفرج'),
+              ),
+            ),
+          if (isHost)
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              value: room.spectatorVoiceEnabled,
+              title: const Text(
+                'السماح بصوت المتفرجين',
+                style: TextStyle(fontSize: 12),
+              ),
+              onChanged: _busy
+                  ? null
+                  : (value) => _do(
+                        () => _rooms.setSpectatorVoiceEnabled(
+                          code: room.code,
+                          enabled: value,
+                        ),
+                      ),
+            ),
+          const SizedBox(height: 8),
+          if (isHost)
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: _busy ? null : () => _do(() => _rooms.startGame(room.code)),
+                icon: const Icon(Icons.play_arrow),
+                label: const Text('ابدأ اللعب'),
+              ),
+            ),
+          if (!isPlayer)
+            const Text(
+              'أنت متفرج في هذه الطاولة',
+              style: TextStyle(color: Colors.white70),
+            ),
+        ],
+      ),
+    );
+  }
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Domino-Bascol-APK-Supabase
-          path: build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
-          retention-days: 30
+  Widget _playersXLayout(DominoRoom room, {bool compact = false}) {
+    final players = room.players;
+    final slots = <Widget>[];
+    for (var i = 0; i < 4; i++) {
+      final player = i < players.length ? players[i] : null;
+      slots.add(
+        Container(
+          padding: EdgeInsets.all(compact ? 5 : 10),
+          decoration: BoxDecoration(
+            color: player == null
+                ? const Color(0x332b6ba3)
+                : const Color(0xfff5e6ca),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: player == null
+                  ? Colors.white24
+                  : const Color(0xffffc34d),
+              width: 2,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                player == null ? Icons.person_add_alt_1 : Icons.person,
+                color: player == null
+                    ? Colors.white54
+                    : const Color(0xff563a24),
+                size: compact ? 20 : 30,
+              ),
+              Text(
+                player?.name ?? 'مقعد فارغ',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: player == null
+                      ? Colors.white70
+                      : const Color(0xff39291e),
+                  fontWeight: FontWeight.bold,
+                  fontSize: compact ? 9 : 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return GridView.count(
+      crossAxisCount: 2,
+      childAspectRatio: compact ? 1.7 : 1.9,
+      padding: const EdgeInsets.all(8),
+      mainAxisSpacing: 8,
+      crossAxisSpacing: 8,
+      children: slots,
+    );
+  }
 
-      - name: Upload source and diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Domino-Bascol-Build-Diagnostics
-          path: |
-            lib/
-            android/
-            supabase/
-            scripts/
-            functions/
-            test/
-            pubspec.yaml
-            pubspec.lock
-          if-no-files-found: warn
-          retention-days: 7
+  Widget _gameTable(DominoRoom room, bool isHost, bool isPlayer) {
+    final hand = room.myHand;
+    final allowedTileIds = room.allowedTileIds;
+    return Column(
+      children: [
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final compact = bounds.maxWidth > bounds.maxHeight;
+              return compact
+                  ? Row(
+                      children: [
+                        Expanded(
+                          flex: 5,
+                          child: _playersXLayout(room, compact: true),
+                        ),
+                        Expanded(
+                          flex: 7,
+                          child: _board(room, compact: true),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      children: [
+                        SizedBox(
+                          height: 110,
+                          child: _playersXLayout(room, compact: true),
+                        ),
+                        Expanded(child: _board(room, compact: false)),
+                      ],
+                    );
+            },
+          ),
+        ),
+        _handPanel(room, hand, allowedTileIds),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconButton(
+              onPressed: _busy ? null : _toggleVoice,
+              icon: Icon(
+                _voiceMuted ? Icons.mic_off : Icons.mic,
+                color: Colors.white,
+              ),
+            ),
+            Text(
+              _voiceMuted ? 'الصوت مغلق' : 'الصوت مفتوح',
+              style: const TextStyle(color: Colors.white),
+            ),
+            const SizedBox(width: 12),
+            if (isPlayer)
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _changeToSpectator(room.code),
+                icon: const Icon(Icons.visibility, size: 17),
+                label: const Text('مغادرة المقعد'),
+              ),
+          ],
+        ),
+        if (isHost && room.spectators.isNotEmpty)
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            value: room.spectatorVoiceEnabled,
+            title: const Text(
+              'صوت المتفرجين',
+              style: TextStyle(color: Colors.white, fontSize: 11),
+            ),
+            onChanged: _busy
+                ? null
+                : (value) => _do(
+                      () => _rooms.setSpectatorVoiceEnabled(
+                        code: room.code,
+                        enabled: value,
+                      ),
+                    ),
+          ),
+        if (room.spectators.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.all(4),
+            child: Text(
+              'المتفرجون: ${room.spectators.map((s) => s.name).join('، ')}',
+              style: const TextStyle(color: Colors.white70, fontSize: 11),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _board(DominoRoom room, {bool compact = false}) {
+    final tiles = room.board;
+    return Container(
+      margin: const EdgeInsets.all(6),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: const Color(0xff155b3d),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xffffc34d), width: 3),
+        boxShadow: const [
+          BoxShadow(color: Colors.black38, blurRadius: 10, offset: Offset(0, 4))
+        ],
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: CustomPaint(painter: _TablePatternPainter()),
+          ),
+          Column(
+            children: [
+              Text(
+                room.status == 'playing' ? 'دور اللعب' : 'الطاولة',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              Expanded(
+                child: Center(
+                  child: tiles.isEmpty
+                      ? const Text(
+                          'ابدأ بوضع أول قطعة',
+                          style: TextStyle(color: Colors.white70),
+                        )
+                      : SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: tiles
+                                .map((tile) => Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 2,
+                                      ),
+                                      child: _dominoTile(tile, small: compact),
+                                    ))
+                                .toList(),
+                          ),
+                        ),
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: _dropSide(
+                      room,
+                      'left',
+                      'الجهة اليسرى',
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _dropSide(
+                      room,
+                      'right',
+                      'الجهة اليمنى',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _dropSide(DominoRoom room, String side, String label) {
+    final hand = room.myHand;
+    final allowedTileIds = room.allowedTileIds;
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) {
+        setState(() => _dragHoverSide = side);
+        return allowedTileIds.contains(details.data);
+      },
+      onLeave: (_) {
+        if (mounted) setState(() => _dragHoverSide = null);
+      },
+      onAcceptWithDetails: (details) => _playDraggedTile(details.data, side),
+      builder: (context, candidates, rejected) {
+        final hoveredId = candidates.isEmpty ? null : candidates.first;
+        DominoTile? draggedTile;
+        if (hoveredId != null) {
+          for (final tile in hand) {
+            if (tile.id == hoveredId) {
+              draggedTile = tile;
+              break;
+            }
+          }
+        }
+        final hovering = draggedTile != null &&
+            allowedTileIds.contains(draggedTile.id);
+        return Container(
+          height: 36,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: hovering || _dragHoverSide == side
+                ? const Color(0xffffc34d)
+                : const Color(0x55333333),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.white54),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: hovering ? Colors.black : Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _handPanel(
+    DominoRoom room,
+    List<DominoTile> hand,
+    List<String> allowedTileIds,
+  ) {
+    return Container(
+      height: 112,
+      margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: const Color(0xfff2e4cb),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xffffc34d), width: 2),
+      ),
+      child: Column(
+        children: [
+          const Text(
+            'قطعك',
+            style: TextStyle(
+              color: Color(0xff39291e),
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          Expanded(
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: hand.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 5),
+              itemBuilder: (context, index) {
+                final tile = hand[index];
+                final canPlay = allowedTileIds.contains(tile.id);
+                return Draggable<String>(
+                  data: tile.id,
+                  feedback: Material(
+                    color: Colors.transparent,
+                    child: _dominoTile(tile),
+                  ),
+                  childWhenDragging: Opacity(
+                    opacity: .25,
+                    child: _dominoTile(tile),
+                  ),
+                  child: GestureDetector(
+                    onTap: canPlay
+                        ? () => _showPlaySideDialog(room, tile)
+                        : null,
+                    child: Opacity(
+                      opacity: canPlay ? 1 : .55,
+                      child: _dominoTile(tile),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showPlaySideDialog(DominoRoom room, DominoTile tile) async {
+    final side = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('اختر جهة اللعب'),
+        content: const Text('أين تريد وضع قطعة الدومينو؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'left'),
+            child: const Text('اليسار'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'right'),
+            child: const Text('اليمين'),
+          ),
+        ],
+      ),
+    );
+    if (side != null) {
+      await _playDraggedTile(tile.id, side);
+    }
+  }
+
+  Widget _dominoTile(DominoTile tile, {bool small = false}) {
+    final width = small ? 28.0 : 42.0;
+    final height = small ? 52.0 : 72.0;
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: const Color(0xfffff8e9),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: const Color(0xff6b4c2d), width: 1.5),
+        boxShadow: const [
+          BoxShadow(color: Colors.black26, blurRadius: 3, offset: Offset(1, 2))
+        ],
+      ),
+      child: Column(
+        children: [
+          Expanded(
+            child: Center(
+              child: _pips(tile.left, small: small),
+            ),
+          ),
+          Container(height: 1.5, color: const Color(0xff6b4c2d)),
+          Expanded(
+            child: Center(
+              child: _pips(tile.right, small: small),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pips(int value, {bool small = false}) {
+    final dot = small ? 3.0 : 5.0;
+    final count = value.clamp(0, 6);
+    return SizedBox(
+      width: small ? 23 : 34,
+      height: small ? 20 : 28,
+      child: GridView.count(
+        physics: const NeverScrollableScrollPhysics(),
+        crossAxisCount: 3,
+        padding: EdgeInsets.zero,
+        mainAxisSpacing: 1,
+        crossAxisSpacing: 1,
+        children: List.generate(9, (index) {
+          final positions = <int, List<int>>{
+            0: [],
+            1: [4],
+            2: [0, 8],
+            3: [0, 4, 8],
+            4: [0, 2, 6, 8],
+            5: [0, 2, 4, 6, 8],
+            6: [0, 2, 3, 5, 6, 8],
+          };
+          final active = positions[count]!.contains(index);
+          return Center(
+            child: Container(
+              width: dot,
+              height: dot,
+              decoration: BoxDecoration(
+                color: active ? const Color(0xff1d1b18) : Colors.transparent,
+                shape: BoxShape.circle,
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+}
+
+class _TablePatternPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final line = Paint()
+      ..color = const Color(0x18ffffff)
+      ..strokeWidth = 1;
+    final dark = Paint()
+      ..color = const Color(0x12000000)
+      ..strokeWidth = 2;
+    for (var i = 0; i < 18; i++) {
+      final y = size.height * i / 18;
+      final path = Path()..moveTo(0, y);
+      for (var x = 0.0; x <= size.width; x += 55) {
+        path.lineTo(x, y + (i.isEven ? 3 : -3) + (x % 110) / 45);
+      }
+      canvas.drawPath(path, i.isEven ? line : dark);
+    }
+    final glow = Paint()
+      ..shader = RadialGradient(colors: [
+        const Color(0x33ffd49b),
+        const Color(0x00ffd49b),
+      ]).createShader(Offset(size.width * .5, size.height * .35) & size);
+    canvas.drawRect(Offset.zero & size, glow);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
