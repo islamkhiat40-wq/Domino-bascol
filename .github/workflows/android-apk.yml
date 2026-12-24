@@ -34,12 +34,9 @@ jobs:
 
             if [ ! -s "$ZIP_FILE" ]; then
               echo "ERROR: The corrected source ZIP is missing."
-              echo "Required file: $ZIP_FILE"
-              echo "Upload the corrected ZIP to the repository root."
               exit 1
             fi
 
-            echo "Extracting corrected source: $ZIP_FILE"
             mkdir -p /tmp/domino-source
             unzip -q "$ZIP_FILE" -d /tmp/domino-source
 
@@ -56,8 +53,7 @@ jobs:
             fi
 
             if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/lib/main.dart" ]; then
-              echo "ERROR: Flutter project root not found in corrected ZIP."
-              find /tmp/domino-source -maxdepth 5 -name pubspec.yaml -print
+              echo "ERROR: Flutter project root not found."
               exit 1
             fi
 
@@ -81,40 +77,59 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           python3 - <<'PY'
           from pathlib import Path
           import re
           import sys
 
           path = Path("lib/game/domino_bascol_1v1_engine.dart")
-
-          if not path.is_file():
-              print(f"ERROR: Missing Dart engine file: {path}")
-              sys.exit(1)
-
           source = path.read_text(encoding="utf-8")
 
-          library_matches = list(
-              re.finditer(r"(?m)^[ \t]*library[ \t]+[^;\n]+;[ \t]*\n?", source)
-          )
+          matches = list(re.finditer(
+              r"(?m)^[ \t]*library[ \t]+[^;\n]+;[ \t]*\n?",
+              source
+          ))
 
-          if len(library_matches) > 1:
-              print("ERROR: More than one library directive was found.")
-              sys.exit(1)
+          if len(matches) > 1:
+              sys.exit("More than one library directive found.")
 
-          if library_matches:
-              library_line = library_matches[0].group(0).strip()
-              source = (
-                  source[:library_matches[0].start()]
-                  + source[library_matches[0].end():]
-              )
-              source = library_line + "\n\n" + source.lstrip()
+          if matches:
+              line = matches[0].group(0).strip()
+              source = source[:matches[0].start()] + source[matches[0].end():]
+              source = line + "\n\n" + source.lstrip()
 
           source = source.replace("\\\\'", "\\'")
+          path.write_text(source, encoding="utf-8")
+          print("1v1 syntax repair completed.")
+          PY
+
+      - name: Fix unused visual helper parameters
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("lib/online/online_room_screen.dart")
+          source = path.read_text(encoding="utf-8")
+
+          old_face = "Widget _boardDominoFace(String a, String b, {bool animate = false, Key? key})"
+          new_face = "Widget _boardDominoFace(String a, String b, {Key? key})"
+
+          old_chain = "Widget _chainBoard(List<Map<String, dynamic>> chain, {double? height})"
+          new_chain = "Widget _chainBoard(List<Map<String, dynamic>> chain)"
+
+          if source.count(old_face) != 1:
+              raise SystemExit("Could not uniquely locate animate parameter.")
+
+          if source.count(old_chain) != 1:
+              raise SystemExit("Could not uniquely locate height parameter.")
+
+          source = source.replace(old_face, new_face, 1)
+          source = source.replace(old_chain, new_chain, 1)
 
           path.write_text(source, encoding="utf-8")
-          print("Dart engine syntax repair step completed.")
+          print("Both unused parameters were removed.")
           PY
 
       - name: Set up Java 17
@@ -204,7 +219,6 @@ jobs:
           set -euo pipefail
 
           APK="build/app/outputs/flutter-apk/app-release.apk"
-
           test -s "$APK"
 
           if [ -f android/app/build.gradle.kts ]; then
