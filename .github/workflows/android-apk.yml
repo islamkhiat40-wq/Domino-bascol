@@ -1,3 +1,4 @@
+
 name: Build Domino Bascol APK (Supabase)
 
 on:
@@ -16,63 +17,110 @@ jobs:
   build-android:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Prepare project source
         shell: bash
         run: |
           set -euo pipefail
+
           if [ ! -s pubspec.yaml ] || [ ! -s lib/main.dart ]; then
-            ZIP_FILE="Domino-Bascol-Gameplay-FIX-File-2-2026-12-25.zip"
+            ZIP_FILE="Domino-Bascol-2v2-Table-Layout-File-3-2026-12-25.zip"
+
+            if [ ! -s "$ZIP_FILE" ]; then
+              ZIP_FILE="Domino-Bascol-Gameplay-FIX-File-2-2026-12-25.zip"
+            fi
+
             if [ ! -s "$ZIP_FILE" ]; then
               ZIP_FILE="Domino-Bascol-Connection-1v1-3D-FIX-2026-12-25.zip"
             fi
-            test -s "$ZIP_FILE" || { echo "Missing Domino Bascol source ZIP (file 2 or file 1 fallback)"; exit 1; }
+
+            test -s "$ZIP_FILE" || {
+              echo "ERROR: No Domino Bascol source ZIP found."
+              exit 1
+            }
+
+            echo "SOURCE_ARCHIVE=$ZIP_FILE"
             mkdir -p /tmp/domino-source
             unzip -q "$ZIP_FILE" -d /tmp/domino-source
+
             PROJECT_DIR="$(find /tmp/domino-source -name pubspec.yaml -printf '%h\n' | head -n 1)"
-            test -n "$PROJECT_DIR" && test -s "$PROJECT_DIR/lib/main.dart"
+
+            test -n "$PROJECT_DIR"
+            test -s "$PROJECT_DIR/lib/main.dart"
+
             cp -a "$PROJECT_DIR"/. .
+          else
+            echo "SOURCE_ARCHIVE=Repository root"
           fi
+
           test -s pubspec.yaml
           test -s lib/main.dart
           test -s lib/online/room_service.dart
+          test -s lib/online/online_room_screen.dart
           test -s supabase/functions/domino-room/index.ts
           test -s supabase/functions/domino-room/draw_engine.mjs
-      - uses: actions/setup-java@v4
+
+          echo "Source preparation completed."
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-node@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - uses: subosito/flutter-action@v2
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
       - name: Check Supabase configuration
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
+
           test -n "$SUPABASE_URL"
           test -n "$SUPABASE_ANON_KEY"
-          case "$SUPABASE_URL" in https://*.supabase.co) ;; *) exit 1 ;; esac
+
+          case "$SUPABASE_URL" in
+            https://*.supabase.co) ;;
+            *)
+              echo "Invalid Supabase URL"
+              exit 1
+              ;;
+          esac
+
       - name: Configure Android
         run: python3 scripts/configure_android.py
+
       - name: Install dependencies
         run: flutter pub get
+
       - name: Run server tests
         run: npm test --prefix functions
+
       - name: Run source contracts
         run: |
           python3 scripts/test_configure_android.py
           python3 scripts/test_sql_contract.py
+
       - name: Analyze Flutter
         run: flutter analyze --no-fatal-infos
+
       - name: Run Flutter tests
         run: flutter test --reporter expanded
+
       - name: Build release APK
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -81,10 +129,19 @@ jobs:
           flutter build apk --release \
             --dart-define="SUPABASE_URL=$SUPABASE_URL" \
             --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+
       - name: Verify APK
         run: |
-          test -s build/app/outputs/flutter-apk/app-release.apk
+          set -euo pipefail
+
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+
+          test -s "$APK"
           grep -q 'applicationId = "com.dominobascol.app"' android/app/build.gradle.kts
+
+          echo "APK verification passed."
+          ls -lh "$APK"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
