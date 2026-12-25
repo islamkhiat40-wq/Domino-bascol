@@ -1,4 +1,3 @@
-
 name: Build Domino Bascol APK (Supabase)
 
 on:
@@ -28,7 +27,11 @@ jobs:
           set -euo pipefail
 
           if [ ! -s pubspec.yaml ] || [ ! -s lib/main.dart ]; then
-            ZIP_FILE="Domino-Bascol-Gameplay-Table-Redesign-File-4-2026-12-25.zip"
+            ZIP_FILE="Domino-Bascol-Gameplay-3D-Wood-Table-File-5-2026-12-25.zip"
+
+            if [ ! -s "$ZIP_FILE" ]; then
+              ZIP_FILE="Domino-Bascol-Gameplay-Table-Redesign-File-4-2026-12-25.zip"
+            fi
 
             if [ ! -s "$ZIP_FILE" ]; then
               ZIP_FILE="Domino-Bascol-2v2-Table-Layout-File-3-2026-12-25.zip"
@@ -47,7 +50,7 @@ jobs:
               exit 1
             }
 
-            echo "SOURCE_ARCHIVE=$ZIP_FILE"
+            echo "Selected source: $ZIP_FILE"
 
             mkdir -p /tmp/domino-source
             unzip -q "$ZIP_FILE" -d /tmp/domino-source
@@ -59,7 +62,7 @@ jobs:
 
             cp -a "$PROJECT_DIR"/. .
           else
-            echo "SOURCE_ARCHIVE=Repository root"
+            echo "Using repository root source."
           fi
 
           test -s pubspec.yaml
