@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
 
           if [ ! -s pubspec.yaml ] || [ ! -s lib/main.dart ]; then
-            ZIP_FILE="Domino-Bascol-Gameplay-3D-Wood-Table-File-5-2026-12-25.zip"
+            ZIP_FILE="Domino-Bascol-Gameplay-3D-Wood-Table-File-6-FIX-2026-12-25.zip"
 
             if [ ! -s "$ZIP_FILE" ]; then
               ZIP_FILE="Domino-Bascol-Gameplay-Table-Redesign-File-4-2026-12-25.zip"
